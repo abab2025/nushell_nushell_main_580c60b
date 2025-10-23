@@ -1,10 +1,10 @@
 use nu_plugin_protocol::{StreamData, StreamId, StreamMessage};
 use nu_protocol::{ShellError, Span, Value};
 use std::{
-    collections::{btree_map, BTreeMap},
+    collections::{BTreeMap, btree_map},
     iter::FusedIterator,
     marker::PhantomData,
-    sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, Weak},
+    sync::{Arc, Condvar, Mutex, MutexGuard, Weak, mpsc},
 };
 
 #[cfg(test)]
@@ -189,14 +189,14 @@ where
     }
 
     /// Check if the stream was dropped from the other end. Recommended to do this before calling
-    /// [`.write()`], especially in a loop.
+    /// [`.write()`](Self::write), especially in a loop.
     pub fn is_dropped(&self) -> Result<bool, ShellError> {
         self.signal.is_dropped()
     }
 
     /// Write a single piece of data to the stream.
     ///
-    /// Error if something failed with the write, or if [`.end()`] was already called
+    /// Error if something failed with the write, or if [`.end()`](Self::end) was already called
     /// previously.
     pub fn write(&mut self, data: impl Into<StreamData>) -> Result<(), ShellError> {
         if !self.ended {
@@ -228,7 +228,7 @@ where
     }
 
     /// Write a full iterator to the stream. Note that this doesn't end the stream, so you should
-    /// still call [`.end()`].
+    /// still call [`.end()`](Self::end).
     ///
     /// If the stream is dropped from the other end, the iterator will not be fully consumed, and
     /// writing will terminate.
@@ -319,7 +319,7 @@ impl StreamWriterSignal {
         }
     }
 
-    fn lock(&self) -> Result<MutexGuard<StreamWriterSignalState>, ShellError> {
+    fn lock(&self) -> Result<MutexGuard<'_, StreamWriterSignalState>, ShellError> {
         self.mutex.lock().map_err(|_| ShellError::NushellFailed {
             msg: "StreamWriterSignal mutex poisoned due to panic".into(),
         })
@@ -341,8 +341,8 @@ impl StreamWriterSignal {
     }
 
     /// Track that a message has been sent. Returns `Ok(true)` if more messages can be sent,
-    /// or `Ok(false)` if the high pressure mark has been reached and [`.wait_for_drain()`] should
-    /// be called to block.
+    /// or `Ok(false)` if the high pressure mark has been reached and
+    /// [`.wait_for_drain()`](Self::wait_for_drain) should be called to block.
     pub fn notify_sent(&self) -> Result<bool, ShellError> {
         let mut state = self.lock()?;
         state.unacknowledged =
@@ -403,7 +403,7 @@ impl StreamManagerState {
     /// Lock the state, or return a [`ShellError`] if the mutex is poisoned.
     fn lock(
         state: &Mutex<StreamManagerState>,
-    ) -> Result<MutexGuard<StreamManagerState>, ShellError> {
+    ) -> Result<MutexGuard<'_, StreamManagerState>, ShellError> {
         state.lock().map_err(|_| ShellError::NushellFailed {
             msg: "StreamManagerState mutex poisoned due to a panic".into(),
         })
@@ -423,7 +423,7 @@ impl StreamManager {
         }
     }
 
-    fn lock(&self) -> Result<MutexGuard<StreamManagerState>, ShellError> {
+    fn lock(&self) -> Result<MutexGuard<'_, StreamManagerState>, ShellError> {
         StreamManagerState::lock(&self.state)
     }
 
@@ -464,11 +464,11 @@ impl StreamManager {
                 }
             }
             StreamMessage::Drop(id) => {
-                if let Some(signal) = state.writing_streams.remove(&id) {
-                    if let Some(signal) = signal.upgrade() {
-                        // This will wake blocked writers so they can stop writing, so it's ok
-                        signal.set_dropped()?;
-                    }
+                if let Some(signal) = state.writing_streams.remove(&id)
+                    && let Some(signal) = signal.upgrade()
+                {
+                    // This will wake blocked writers so they can stop writing, so it's ok
+                    signal.set_dropped()?;
                 }
                 // It's possible that the stream has already finished writing and we don't have it
                 // anymore, so we fall through to Ok
@@ -526,7 +526,7 @@ impl Default for StreamManager {
 impl Drop for StreamManager {
     fn drop(&mut self) {
         if let Err(err) = self.drop_all_writers() {
-            log::warn!("error during Drop for StreamManager: {}", err)
+            log::warn!("error during Drop for StreamManager: {err}")
         }
     }
 }

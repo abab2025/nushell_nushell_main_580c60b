@@ -3,7 +3,7 @@ use std::sync::atomic;
 use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
 use nu_protocol::{LabeledError, Signature, Type, Value};
 
-use crate::{handle_custom_value::HandleCustomValue, CustomValuePlugin};
+use crate::{CustomValuePlugin, handle_custom_value::HandleCustomValue};
 
 pub struct HandleMake;
 
@@ -19,7 +19,7 @@ impl SimplePluginCommand for HandleMake {
             .input_output_type(Type::Any, Type::Custom("HandleCustomValue".into()))
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Store a value in plugin memory and return a handle to it"
     }
 

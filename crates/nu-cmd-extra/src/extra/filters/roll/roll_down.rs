@@ -1,4 +1,4 @@
-use super::{vertical_rotate_value, VerticalDirection};
+use super::{VerticalDirection, vertical_rotate_value};
 use nu_engine::command_prelude::*;
 
 #[derive(Clone)]
@@ -21,11 +21,11 @@ impl Command for RollDown {
             .category(Category::Filters)
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Roll table rows down."
     }
 
-    fn examples(&self) -> Vec<Example> {
+    fn examples(&self) -> Vec<Example<'_>> {
         vec![Example {
             description: "Rolls rows down of a table",
             example: "[[a b]; [1 2] [3 4] [5 6]] | roll down",
