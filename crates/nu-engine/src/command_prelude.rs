@@ -1,8 +1,11 @@
 pub use crate::CallExt;
 pub use nu_protocol::{
-    ast::{Call, CellPath},
-    engine::{Command, EngineState, Stack},
-    record, Category, ErrSpan, Example, IntoInterruptiblePipelineData, IntoPipelineData,
-    IntoSpanned, PipelineData, Record, ShellError, Signature, Span, Spanned, SyntaxShape, Type,
+    ByteStream, ByteStreamType, Category, Completion, ErrSpan, Example, Flag,
+    IntoInterruptiblePipelineData, IntoPipelineData, IntoSpanned, IntoValue, PipelineData,
+    PositionalArg, Record, ShellError, ShellWarning, Signature, Span, Spanned, SyntaxShape, Type,
     Value,
+    ast::CellPath,
+    engine::{Call, Command, EngineState, Stack, StateWorkingSet},
+    record,
+    shell_error::{io::*, job::*},
 };

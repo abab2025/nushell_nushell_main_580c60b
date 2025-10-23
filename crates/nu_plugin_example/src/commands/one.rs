@@ -12,12 +12,12 @@ impl SimplePluginCommand for One {
         "example one"
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Plugin test example 1. Returns Value::Nothing"
     }
 
-    fn extra_usage(&self) -> &str {
-        "Extra usage for example one"
+    fn extra_description(&self) -> &str {
+        "Extra description for example one"
     }
 
     fn signature(&self) -> Signature {
@@ -37,7 +37,7 @@ impl SimplePluginCommand for One {
         vec!["example"]
     }
 
-    fn examples(&self) -> Vec<Example> {
+    fn examples(&self) -> Vec<Example<'_>> {
         vec![Example {
             example: "example one 3 bb",
             description: "running example with an int value and string value",

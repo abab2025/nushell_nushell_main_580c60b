@@ -1,4 +1,4 @@
-use nu_protocol::{ast::CellPath, LabeledError, Span, Value};
+use nu_protocol::{LabeledError, Span, Value, ast::CellPath};
 use semver::{BuildMetadata, Prerelease, Version};
 
 #[derive(Debug, Eq, PartialEq, Clone, Copy)]
@@ -89,14 +89,9 @@ impl Inc {
         self.error = Some(message.to_string());
     }
 
-    pub fn usage() -> &'static str {
-        "Usage: inc field [--major|--minor|--patch]"
-    }
-
     pub fn inc(&self, head: Span, value: &Value) -> Result<Value, LabeledError> {
         if let Some(cell_path) = &self.cell_path {
-            let working_value = value.clone();
-            let cell_value = working_value.follow_cell_path(&cell_path.members, false)?;
+            let cell_value = value.follow_cell_path(&cell_path.members)?;
 
             let cell_value = self.inc_value(head, &cell_value)?;
 
@@ -131,8 +126,8 @@ mod tests {
     mod semver {
         use nu_protocol::{Span, Value};
 
-        use crate::inc::SemVerAction;
         use crate::Inc;
+        use crate::inc::SemVerAction;
 
         #[test]
         fn major() {

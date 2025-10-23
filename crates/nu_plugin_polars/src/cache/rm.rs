@@ -17,7 +17,7 @@ impl PluginCommand for CacheRemove {
         "polars store-rm"
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Removes a stored Dataframe or other object from the plugin cache."
     }
 
@@ -28,7 +28,7 @@ impl PluginCommand for CacheRemove {
             .category(Category::Custom("dataframe".into()))
     }
 
-    fn examples(&self) -> Vec<Example> {
+    fn examples(&self) -> Vec<Example<'_>> {
         vec![Example {
             description: "Removes a stored ",
             example: r#"let df = ([[a b];[1 2] [3 4]] | polars into-df);
@@ -50,7 +50,7 @@ impl PluginCommand for CacheRemove {
             .map(|ref key| remove_cache_entry(plugin, engine, key, call.head))
             .collect::<Result<Vec<Value>, ShellError>>()?;
 
-        Ok(PipelineData::Value(Value::list(msgs, call.head), None))
+        Ok(PipelineData::value(Value::list(msgs, call.head), None))
     }
 }
 
@@ -63,7 +63,7 @@ fn remove_cache_entry(
     let key = as_uuid(key, span)?;
     let msg = plugin
         .cache
-        .remove(Some(engine), &key, true)?
+        .remove(engine, &key, true)?
         .map(|_| format!("Removed: {key}"))
         .unwrap_or_else(|| format!("No value found for key: {key}"));
     Ok(Value::string(msg, span))
@@ -89,7 +89,7 @@ mod test {
 
     #[test]
     fn test_remove() -> Result<(), ShellError> {
-        let plugin = PolarsPlugin::new_test_mode().into();
+        let plugin = PolarsPlugin::new_test_mode()?.into();
         let pipeline_data = PluginTest::new("polars", plugin)?
             .add_decl(Box::new(First))?
             .add_decl(Box::new(Get))?

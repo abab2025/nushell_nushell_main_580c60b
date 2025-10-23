@@ -1,6 +1,7 @@
 use nu_plugin::{EngineInterface, EvaluatedCall, PluginCommand};
 use nu_protocol::{
-    ByteStream, Category, Example, LabeledError, PipelineData, Signature, Type, Value,
+    ByteStream, ByteStreamType, Category, Example, LabeledError, PipelineData, Signals, Signature,
+    Type, Value,
 };
 
 use crate::ExamplePlugin;
@@ -15,7 +16,7 @@ impl PluginCommand for CollectBytes {
         "example collect-bytes"
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Example transformer to byte stream"
     }
 
@@ -32,7 +33,7 @@ impl PluginCommand for CollectBytes {
             .category(Category::Experimental)
     }
 
-    fn examples(&self) -> Vec<Example> {
+    fn examples(&self) -> Vec<Example<'_>> {
         vec![Example {
             example: "[a b] | example collect-bytes",
             description: "collect strings into one stream",
@@ -47,11 +48,12 @@ impl PluginCommand for CollectBytes {
         call: &EvaluatedCall,
         input: PipelineData,
     ) -> Result<PipelineData, LabeledError> {
-        Ok(PipelineData::ByteStream(
+        Ok(PipelineData::byte_stream(
             ByteStream::from_result_iter(
                 input.into_iter().map(Value::coerce_into_binary),
                 call.head,
-                None,
+                Signals::empty(),
+                ByteStreamType::Unknown,
             ),
             None,
         ))
