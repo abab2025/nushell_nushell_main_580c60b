@@ -1,8 +1,10 @@
+use crate::views::ViewConfig;
+
 use super::pager::{Pager, Transition};
 use anyhow::Result;
 use nu_protocol::{
-    engine::{EngineState, Stack},
     Value,
+    engine::{EngineState, Stack},
 };
 
 mod expand;
@@ -16,13 +18,13 @@ pub use expand::ExpandCmd;
 pub use help::HelpCmd;
 pub use nu::NuCmd;
 pub use quit::QuitCmd;
-pub use r#try::TryCmd;
 pub use table::TableCmd;
+pub use r#try::TryCmd;
 
 pub trait SimpleCommand {
     fn name(&self) -> &'static str;
 
-    fn usage(&self) -> &'static str;
+    fn description(&self) -> &'static str;
 
     fn parse(&mut self, args: &str) -> Result<()>;
 
@@ -40,7 +42,7 @@ pub trait ViewCommand {
 
     fn name(&self) -> &'static str;
 
-    fn usage(&self) -> &'static str;
+    fn description(&self) -> &'static str;
 
     fn parse(&mut self, args: &str) -> Result<()>;
 
@@ -49,5 +51,6 @@ pub trait ViewCommand {
         engine_state: &EngineState,
         stack: &mut Stack,
         value: Option<Value>,
+        config: &ViewConfig,
     ) -> Result<Self::View>;
 }

@@ -1,13 +1,13 @@
 use crate::math::{
-    reducers::{reducer_for, Reduce},
+    reducers::{Reduce, reducer_for},
     utils::run_with_function,
 };
 use nu_engine::command_prelude::*;
 
 #[derive(Clone)]
-pub struct SubCommand;
+pub struct MathProduct;
 
-impl Command for SubCommand {
+impl Command for MathProduct {
     fn name(&self) -> &str {
         "math product"
     }
@@ -24,12 +24,16 @@ impl Command for SubCommand {
             .category(Category::Math)
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Returns the product of a list of numbers or the products of each column of a table."
     }
 
     fn search_terms(&self) -> Vec<&str> {
         vec!["times", "multiply", "x", "*"]
+    }
+
+    fn is_const(&self) -> bool {
+        true
     }
 
     fn run(
@@ -42,7 +46,16 @@ impl Command for SubCommand {
         run_with_function(call, input, product)
     }
 
-    fn examples(&self) -> Vec<Example> {
+    fn run_const(
+        &self,
+        _working_set: &StateWorkingSet,
+        call: &Call,
+        input: PipelineData,
+    ) -> Result<PipelineData, ShellError> {
+        run_with_function(call, input, product)
+    }
+
+    fn examples(&self) -> Vec<Example<'_>> {
         vec![
             Example {
                 description: "Compute the product of a list of numbers",
@@ -75,6 +88,6 @@ mod test {
     fn test_examples() {
         use crate::test_examples;
 
-        test_examples(SubCommand {})
+        test_examples(MathProduct {})
     }
 }

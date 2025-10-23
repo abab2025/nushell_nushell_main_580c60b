@@ -1,7 +1,7 @@
 use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
 use nu_protocol::{LabeledError, ShellError, Signature, Type, Value};
 
-use crate::{handle_custom_value::HandleCustomValue, CustomValuePlugin};
+use crate::{CustomValuePlugin, handle_custom_value::HandleCustomValue};
 
 pub struct HandleGet;
 
@@ -17,7 +17,7 @@ impl SimplePluginCommand for HandleGet {
             .input_output_type(Type::Custom("HandleCustomValue".into()), Type::Any)
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Get a value previously stored in a handle"
     }
 

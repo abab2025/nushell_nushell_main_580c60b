@@ -1,8 +1,9 @@
+#[cfg(windows)]
+use omnipath::WinPathExt;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use super::dots::{expand_dots, expand_ndots};
-use super::helpers;
 use super::tilde::expand_tilde;
 
 // Join a path relative to another path. Paths starting with tilde are considered as absolute.
@@ -30,8 +31,17 @@ where
 fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     let path = expand_tilde(path);
     let path = expand_ndots(path);
+    canonicalize_path(&path)
+}
 
-    helpers::canonicalize(&path)
+#[cfg(windows)]
+fn canonicalize_path(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    path.canonicalize()?.to_winuser_path()
+}
+
+#[cfg(not(windows))]
+fn canonicalize_path(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    path.canonicalize()
 }
 
 /// Resolve all symbolic links and all components (tilde, ., .., ...+) and return the path in its
@@ -50,7 +60,10 @@ where
     canonicalize(path)
 }
 
-fn expand_path(path: impl AsRef<Path>, need_expand_tilde: bool) -> PathBuf {
+/// Resolve only path components (tilde, ., .., ...+), if possible.
+///
+/// Doesn't convert to absolute form or use syscalls. Output may begin with "../"
+pub fn expand_path(path: impl AsRef<Path>, need_expand_tilde: bool) -> PathBuf {
     let path = if need_expand_tilde {
         expand_tilde(path)
     } else {
@@ -67,7 +80,7 @@ fn expand_path(path: impl AsRef<Path>, need_expand_tilde: bool) -> PathBuf {
 ///
 /// Furthermore, unlike canonicalize(), it does not use sys calls (such as readlink).
 ///
-/// Does not convert to absolute form nor does it resolve symlinks.
+/// Converts to absolute form but does not resolve symlinks.
 /// The input path is specified relative to another path
 pub fn expand_path_with<P, Q>(path: P, relative_to: Q, expand_tilde: bool) -> PathBuf
 where

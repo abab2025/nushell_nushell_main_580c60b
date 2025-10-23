@@ -1,4 +1,4 @@
-use crate::{update::Update, CustomValuePlugin};
+use crate::{CustomValuePlugin, update::Update};
 use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
 use nu_protocol::{Category, LabeledError, Signature, SyntaxShape, Value};
 
@@ -11,7 +11,7 @@ impl SimplePluginCommand for UpdateArg {
         "custom-value update-arg"
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Updates a custom value as an argument"
     }
 

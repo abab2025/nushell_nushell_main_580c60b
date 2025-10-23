@@ -1,7 +1,7 @@
-use crate::nu_common::{truncate_str, NuColor, NuStyle, NuText};
+use crate::nu_common::{NuColor, NuStyle, NuText, truncate_str};
 use nu_color_config::{Alignment, StyleComputer};
 use nu_protocol::{ShellError, Value};
-use nu_table::{string_width, TextStyle};
+use nu_table::{TextStyle, string_width};
 use ratatui::{
     buffer::Buffer,
     style::{Color, Modifier, Style},
@@ -29,11 +29,6 @@ pub fn set_span(
     buf.set_span(x, y, &span, text_width as u16);
 
     text_width as u16
-}
-
-pub fn lookup_tui_color(style_computer: &StyleComputer, key: &str) -> Style {
-    let nu_style = style_computer.compute(key, &Value::nothing(nu_protocol::Span::unknown()));
-    nu_style_to_tui(nu_style)
 }
 
 pub fn nu_style_to_tui(style: NuStyle) -> ratatui::style::Style {

@@ -27,7 +27,7 @@ impl Command for Tutor {
             .category(Category::Misc)
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Run the tutorial. To begin, run: tutor."
     }
 
@@ -45,7 +45,7 @@ impl Command for Tutor {
         tutor(engine_state, stack, call)
     }
 
-    fn examples(&self) -> Vec<Example> {
+    fn examples(&self) -> Vec<Example<'_>> {
         vec![
             Example {
                 description: "Begin the tutorial",
