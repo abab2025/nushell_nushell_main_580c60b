@@ -1,18 +1,5 @@
 use dialoguer::Input;
-use nu_engine::{command_prelude::*, get_eval_expression};
-use nu_protocol::{ast::Expr, FromValue, NuGlob};
-use std::{
-    error::Error,
-    path::{Path, PathBuf},
-};
-
-#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct Resource {
-    pub at: usize,
-    pub location: PathBuf,
-}
-
-impl Resource {}
+use std::error::Error;
 
 pub fn try_interaction(
     interactive: bool,
@@ -57,77 +44,4 @@ fn get_interactive_confirmation(prompt: String) -> Result<bool, Box<dyn Error>> 
     } else {
         Ok(false)
     }
-}
-
-/// Return `Some(true)` if the last change time of the `src` old than the `dst`,
-/// otherwisie return `Some(false)`. Return `None` if the `src` or `dst` doesn't exist.
-#[allow(dead_code)]
-pub fn is_older(src: &Path, dst: &Path) -> Option<bool> {
-    if !dst.exists() || !src.exists() {
-        return None;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let src_ctime = std::fs::metadata(src)
-            .map(|m| m.ctime())
-            .unwrap_or(i64::MIN);
-        let dst_ctime = std::fs::metadata(dst)
-            .map(|m| m.ctime())
-            .unwrap_or(i64::MAX);
-        Some(src_ctime <= dst_ctime)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        let src_ctime = std::fs::metadata(src)
-            .map(|m| m.last_write_time())
-            .unwrap_or(u64::MIN);
-        let dst_ctime = std::fs::metadata(dst)
-            .map(|m| m.last_write_time())
-            .unwrap_or(u64::MAX);
-        Some(src_ctime <= dst_ctime)
-    }
-}
-
-/// Get rest arguments from given `call`, starts with `starting_pos`.
-///
-/// It's similar to `call.rest`, except that it always returns NuGlob.  And if input argument has
-/// Type::Glob, the NuGlob is unquoted, which means it's required to expand.
-pub fn get_rest_for_glob_pattern(
-    engine_state: &EngineState,
-    stack: &mut Stack,
-    call: &Call,
-    starting_pos: usize,
-) -> Result<Vec<Spanned<NuGlob>>, ShellError> {
-    let mut output = vec![];
-    let eval_expression = get_eval_expression(engine_state);
-
-    for result in call.rest_iter_flattened(starting_pos, |expr| {
-        let result = eval_expression(engine_state, stack, expr);
-        match result {
-            Err(e) => Err(e),
-            Ok(result) => {
-                let span = result.span();
-                // convert from string to quoted string if expr is a variable
-                // or string interpolation
-                match result {
-                    Value::String { val, .. }
-                        if matches!(
-                            &expr.expr,
-                            Expr::FullCellPath(_) | Expr::StringInterpolation(_)
-                        ) =>
-                    {
-                        // should not expand if given input type is not glob.
-                        Ok(Value::glob(val, expr.ty != Type::Glob, span))
-                    }
-                    other => Ok(other),
-                }
-            }
-        }
-    })? {
-        output.push(FromValue::from_value(result)?);
-    }
-
-    Ok(output)
 }

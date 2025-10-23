@@ -1,4 +1,6 @@
 use nu_engine::command_prelude::*;
+use nu_protocol::{Signals, shell_error::io::IoError};
+use std::io::Read;
 
 #[derive(Clone)]
 pub struct First;
@@ -29,7 +31,7 @@ impl Command for First {
             .category(Category::Filters)
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Return only the first several rows of the input. Counterpart of `last`. Opposite of `skip`."
     }
 
@@ -43,7 +45,7 @@ impl Command for First {
         first_helper(engine_state, stack, call, input)
     }
 
-    fn examples(&self) -> Vec<Example> {
+    fn examples(&self) -> Vec<Example<'_>> {
         vec![
             Example {
                 description: "Return the first item of a list/table",
@@ -96,7 +98,8 @@ fn first_helper(
         1
     };
 
-    let metadata = input.metadata();
+    // first 5 bytes of an image/png are not image/png themselves
+    let metadata = input.metadata().map(|m| m.with_content_type(None));
 
     // early exit for `first 0`
     if rows == 0 {
@@ -132,8 +135,7 @@ fn first_helper(
                     }
                 }
                 Value::Range { val, .. } => {
-                    let ctrlc = engine_state.ctrlc.clone();
-                    let mut iter = val.into_range_iter(span, ctrlc.clone());
+                    let mut iter = val.into_range_iter(span, Signals::empty());
                     if return_single_element {
                         if let Some(v) = iter.next() {
                             Ok(v.into_pipeline_data())
@@ -141,9 +143,11 @@ fn first_helper(
                             Err(ShellError::AccessEmptyContent { span: head })
                         }
                     } else {
-                        Ok(iter
-                            .take(rows)
-                            .into_pipeline_data_with_metadata(span, ctrlc, metadata))
+                        Ok(iter.take(rows).into_pipeline_data_with_metadata(
+                            span,
+                            engine_state.signals().clone(),
+                            metadata,
+                        ))
                     }
                 }
                 // Propagate errors by explicitly matching them before the final case.
@@ -164,18 +168,53 @@ fn first_helper(
                     Err(ShellError::AccessEmptyContent { span: head })
                 }
             } else {
-                Ok(PipelineData::ListStream(
+                Ok(PipelineData::list_stream(
                     stream.modify(|iter| iter.take(rows)),
                     metadata,
                 ))
             }
         }
-        PipelineData::ByteStream(stream, ..) => Err(ShellError::OnlySupportsThisInputType {
-            exp_input_type: "list, binary or range".into(),
-            wrong_type: "byte stream".into(),
-            dst_span: head,
-            src_span: stream.span(),
-        }),
+        PipelineData::ByteStream(stream, metadata) => {
+            if stream.type_().is_binary_coercible() {
+                let span = stream.span();
+                let metadata = metadata.map(|m| m.with_content_type(None));
+                if let Some(mut reader) = stream.reader() {
+                    if return_single_element {
+                        // Take a single byte
+                        let mut byte = [0u8];
+                        if reader
+                            .read(&mut byte)
+                            .map_err(|err| IoError::new(err, span, None))?
+                            > 0
+                        {
+                            Ok(Value::int(byte[0] as i64, head).into_pipeline_data())
+                        } else {
+                            Err(ShellError::AccessEmptyContent { span: head })
+                        }
+                    } else {
+                        // Just take 'rows' bytes off the stream, mimicking the binary behavior
+                        Ok(PipelineData::byte_stream(
+                            ByteStream::read(
+                                reader.take(rows as u64),
+                                head,
+                                Signals::empty(),
+                                ByteStreamType::Binary,
+                            ),
+                            metadata,
+                        ))
+                    }
+                } else {
+                    Ok(PipelineData::empty())
+                }
+            } else {
+                Err(ShellError::OnlySupportsThisInputType {
+                    exp_input_type: "list, binary or range".into(),
+                    wrong_type: stream.type_().describe().into(),
+                    dst_span: head,
+                    src_span: stream.span(),
+                })
+            }
+        }
         PipelineData::Empty => Err(ShellError::OnlySupportsThisInputType {
             exp_input_type: "list, binary or range".into(),
             wrong_type: "null".into(),

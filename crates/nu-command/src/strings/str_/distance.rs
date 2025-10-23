@@ -1,9 +1,9 @@
-use nu_cmd_base::input_handler::{operate, CmdArgument};
+use nu_cmd_base::input_handler::{CmdArgument, operate};
 use nu_engine::command_prelude::*;
-use nu_protocol::levenshtein_distance;
+use nu_protocol::{engine::StateWorkingSet, levenshtein_distance};
 
 #[derive(Clone)]
-pub struct SubCommand;
+pub struct StrDistance;
 
 struct Arguments {
     compare_string: String,
@@ -16,7 +16,7 @@ impl CmdArgument for Arguments {
     }
 }
 
-impl Command for SubCommand {
+impl Command for StrDistance {
     fn name(&self) -> &str {
         "str distance"
     }
@@ -41,12 +41,16 @@ impl Command for SubCommand {
             .category(Category::Strings)
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Compare two strings and return the edit distance/Levenshtein distance."
     }
 
     fn search_terms(&self) -> Vec<&str> {
         vec!["edit", "levenshtein"]
+    }
+
+    fn is_const(&self) -> bool {
+        true
     }
 
     fn run(
@@ -63,34 +67,55 @@ impl Command for SubCommand {
             compare_string,
             cell_paths,
         };
-        operate(action, args, input, call.head, engine_state.ctrlc.clone())
+        operate(action, args, input, call.head, engine_state.signals())
     }
 
-    fn examples(&self) -> Vec<Example> {
-        vec![Example {
-            description: "get the edit distance between two strings",
-            example: "'nushell' | str distance 'nutshell'",
-            result: Some(Value::test_int(1)),
-        },
-        Example {
-            description: "Compute edit distance between strings in table and another string, using cell paths",
-            example: "[{a: 'nutshell' b: 'numetal'}] | str distance 'nushell' 'a' 'b'",
-            result: Some(Value::test_list (
-                vec![
-                    Value::test_record(record! {
-                        "a" => Value::test_int(1),
-                        "b" => Value::test_int(4),
-                    })])),
-        },
-        Example {
-            description: "Compute edit distance between strings in record and another string, using cell paths",
-            example: "{a: 'nutshell' b: 'numetal'} | str distance 'nushell' a b",
-            result: Some(
-                    Value::test_record(record! {
-                        "a" => Value::test_int(1),
-                        "b" => Value::test_int(4),
-                    })),
-        }]
+    fn run_const(
+        &self,
+        working_set: &StateWorkingSet,
+        call: &Call,
+        input: PipelineData,
+    ) -> Result<PipelineData, ShellError> {
+        let compare_string: String = call.req_const(working_set, 0)?;
+        let cell_paths: Vec<CellPath> = call.rest_const(working_set, 1)?;
+        let cell_paths = (!cell_paths.is_empty()).then_some(cell_paths);
+        let args = Arguments {
+            compare_string,
+            cell_paths,
+        };
+        operate(
+            action,
+            args,
+            input,
+            call.head,
+            working_set.permanent().signals(),
+        )
+    }
+
+    fn examples(&self) -> Vec<Example<'_>> {
+        vec![
+            Example {
+                description: "get the edit distance between two strings",
+                example: "'nushell' | str distance 'nutshell'",
+                result: Some(Value::test_int(1)),
+            },
+            Example {
+                description: "Compute edit distance between strings in table and another string, using cell paths",
+                example: "[{a: 'nutshell' b: 'numetal'}] | str distance 'nushell' 'a' 'b'",
+                result: Some(Value::test_list(vec![Value::test_record(record! {
+                    "a" => Value::test_int(1),
+                    "b" => Value::test_int(4),
+                })])),
+            },
+            Example {
+                description: "Compute edit distance between strings in record and another string, using cell paths",
+                example: "{a: 'nutshell' b: 'numetal'} | str distance 'nushell' a b",
+                result: Some(Value::test_record(record! {
+                    "a" => Value::test_int(1),
+                    "b" => Value::test_int(4),
+                })),
+            },
+        ]
     }
 }
 
@@ -122,6 +147,6 @@ mod tests {
     fn test_examples() {
         use crate::test_examples;
 
-        test_examples(SubCommand {})
+        test_examples(StrDistance {})
     }
 }

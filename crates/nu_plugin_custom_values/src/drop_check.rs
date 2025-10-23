@@ -1,7 +1,7 @@
 use crate::CustomValuePlugin;
 use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
 use nu_protocol::{
-    record, Category, CustomValue, LabeledError, ShellError, Signature, Span, SyntaxShape, Value,
+    Category, CustomValue, LabeledError, ShellError, Signature, Span, SyntaxShape, Value, record,
 };
 use serde::{Deserialize, Serialize};
 
@@ -66,7 +66,7 @@ impl SimplePluginCommand for DropCheck {
         "custom-value drop-check"
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Generates a custom value that prints a message when dropped"
     }
 

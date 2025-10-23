@@ -5,8 +5,8 @@ use std::{
 
 use nu_plugin_engine::{GetPlugin, PluginInterface};
 use nu_protocol::{
+    PluginGcConfig, PluginIdentity, PluginMetadata, RegisteredPlugin, ShellError,
     engine::{EngineState, Stack},
-    PluginGcConfig, PluginIdentity, RegisteredPlugin, ShellError,
 };
 
 pub struct FakePersistentPlugin {
@@ -41,6 +41,12 @@ impl RegisteredPlugin for FakePersistentPlugin {
     fn pid(&self) -> Option<u32> {
         None
     }
+
+    fn metadata(&self) -> Option<PluginMetadata> {
+        None
+    }
+
+    fn set_metadata(&self, _metadata: Option<PluginMetadata>) {}
 
     fn set_gc_config(&self, _gc_config: &PluginGcConfig) {
         // We don't have a GC

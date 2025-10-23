@@ -1,9 +1,9 @@
 //! Interface used by the engine to communicate with the plugin.
 
 use nu_plugin_core::{
-    util::{with_custom_values_in, Sequence, Waitable, WaitableMut},
     Interface, InterfaceManager, PipelineDataWriter, PluginRead, PluginWrite, StreamManager,
     StreamManagerHandle,
+    util::{Waitable, WaitableMut, with_custom_values_in},
 };
 use nu_plugin_protocol::{
     CallInfo, CustomValueOp, EngineCall, EngineCallId, EngineCallResponse, EvaluatedCall, Ordering,
@@ -11,17 +11,19 @@ use nu_plugin_protocol::{
     PluginOutput, ProtocolInfo, StreamId, StreamMessage,
 };
 use nu_protocol::{
-    ast::Operator, CustomValue, IntoSpanned, PipelineData, PluginSignature, ShellError, Span,
-    Spanned, Value,
+    CustomValue, IntoSpanned, PipelineData, PluginMetadata, PluginSignature, ShellError,
+    SignalAction, Signals, Span, Spanned, Value, ast::Operator, casing::Casing, engine::Sequence,
 };
+use nu_utils::SharedCow;
 use std::{
-    collections::{btree_map, BTreeMap},
-    sync::{atomic::AtomicBool, mpsc, Arc, OnceLock},
+    collections::{BTreeMap, btree_map},
+    path::Path,
+    sync::{Arc, OnceLock, mpsc},
 };
 
 use crate::{
-    process::PluginProcess, PluginCustomValueWithSource, PluginExecutionContext, PluginGc,
-    PluginSource,
+    PluginCustomValueWithSource, PluginExecutionContext, PluginGc, PluginSource,
+    process::PluginProcess,
 };
 
 #[cfg(test)]
@@ -103,8 +105,8 @@ struct PluginCallState {
     /// Don't try to send the plugin call response. This is only used for `Dropped` to avoid an
     /// error
     dont_send_response: bool,
-    /// Interrupt signal to be used for stream iterators
-    ctrlc: Option<Arc<AtomicBool>>,
+    /// Signals to be used for stream iterators
+    signals: Signals,
     /// Channel to receive context on to be used if needed
     context_rx: Option<mpsc::Receiver<Context>>,
     /// Span associated with the call, if any
@@ -125,7 +127,7 @@ impl Drop for PluginCallState {
     fn drop(&mut self) {
         // Clear the keep custom values channel, so drop notifications can be sent
         for value in self.keep_plugin_custom_values.1.try_iter() {
-            log::trace!("Dropping custom value that was kept: {:?}", value);
+            log::trace!("Dropping custom value that was kept: {value:?}");
             drop(value);
         }
     }
@@ -231,14 +233,14 @@ impl PluginInterfaceManager {
         }
     }
 
-    /// Find the ctrlc signal corresponding to the given plugin call id
-    fn get_ctrlc(&mut self, id: PluginCallId) -> Result<Option<Arc<AtomicBool>>, ShellError> {
+    /// Find the [`Signals`] struct corresponding to the given plugin call id
+    fn get_signals(&mut self, id: PluginCallId) -> Result<Signals, ShellError> {
         // Make sure we're up to date
         self.receive_plugin_call_subscriptions();
         // Find the subscription and return the context
         self.plugin_call_states
             .get(&id)
-            .map(|state| state.ctrlc.clone())
+            .map(|state| state.signals.clone())
             .ok_or_else(|| ShellError::PluginFailedToDecode {
                 msg: format!("Unknown plugin call ID: {id}"),
             })
@@ -380,8 +382,13 @@ impl PluginInterfaceManager {
                 // don't block
                 this.state.writer.write(&PluginInput::EngineCallResponse(
                     engine_call_id,
-                    EngineCallResponse::Error(ShellError::IOError {
-                        msg: "Can't make engine call because the original caller hung up".into(),
+                    EngineCallResponse::Error(ShellError::GenericError {
+                        error: "Caller hung up".to_string(),
+                        msg: "Can't make engine call because the original caller hung up"
+                            .to_string(),
+                        span: None,
+                        help: None,
+                        inner: vec![],
                     }),
                 ))?;
                 this.state.writer.flush()
@@ -461,7 +468,7 @@ impl InterfaceManager for PluginInterfaceManager {
     }
 
     fn consume(&mut self, input: Self::Input) -> Result<(), ShellError> {
-        log::trace!("from plugin: {:?}", input);
+        log::trace!("from plugin: {input:?}");
 
         match input {
             PluginOutput::Hello(info) => {
@@ -517,14 +524,14 @@ impl InterfaceManager for PluginInterfaceManager {
                 // Handle reading the pipeline data, if any
                 let response = response
                     .map_data(|data| {
-                        let ctrlc = self.get_ctrlc(id)?;
+                        let signals = self.get_signals(id)?;
 
                         // Register the stream in the response
                         if let Some(stream_id) = data.stream_id() {
                             self.recv_stream_started(id, stream_id);
                         }
 
-                        self.read_pipeline_data(data, ctrlc.as_ref())
+                        self.read_pipeline_data(data, &signals)
                     })
                     .unwrap_or_else(|err| {
                         // If there's an error with initializing this stream, change it to a plugin
@@ -544,8 +551,8 @@ impl InterfaceManager for PluginInterfaceManager {
                 let call = call
                     // Handle reading the pipeline data, if any
                     .map_data(|input| {
-                        let ctrlc = self.get_ctrlc(context)?;
-                        self.read_pipeline_data(input, ctrlc.as_ref())
+                        let signals = self.get_signals(context)?;
+                        self.read_pipeline_data(input, &signals)
                     })
                     // Do anything extra needed for each engine call setup
                     .and_then(|mut engine_call| {
@@ -594,7 +601,7 @@ impl InterfaceManager for PluginInterfaceManager {
             }
             PipelineData::ListStream(stream, meta) => {
                 let source = self.state.source.clone();
-                Ok(PipelineData::ListStream(
+                Ok(PipelineData::list_stream(
                     stream.map(move |mut value| {
                         let _ = PluginCustomValueWithSource::add_source_in(&mut value, &source);
                         value
@@ -663,6 +670,12 @@ impl PluginInterface {
         self.flush()
     }
 
+    /// Send the plugin a signal.
+    pub fn signal(&self, action: SignalAction) -> Result<(), ShellError> {
+        self.write(PluginInput::Signal(action))?;
+        self.flush()
+    }
+
     /// Write an [`EngineCallResponse`]. Writes the full stream contained in any [`PipelineData`]
     /// before returning.
     pub fn write_engine_call_response(
@@ -698,7 +711,9 @@ impl PluginInterface {
         context: Option<&dyn PluginExecutionContext>,
     ) -> Result<WritePluginCallResult, ShellError> {
         let id = self.state.plugin_call_id_sequence.next()?;
-        let ctrlc = context.and_then(|c| c.ctrlc().cloned());
+        let signals = context
+            .map(|c| c.signals().clone())
+            .unwrap_or_else(Signals::empty);
         let (tx, rx) = mpsc::channel();
         let (context_tx, context_rx) = mpsc::channel();
         let keep_plugin_custom_values = mpsc::channel();
@@ -716,6 +731,7 @@ impl PluginInterface {
 
         // Convert the call into one with a header and handle the stream, if necessary
         let (call, writer) = match call {
+            PluginCall::Metadata => (PluginCall::Metadata, Default::default()),
             PluginCall::Signature => (PluginCall::Signature, Default::default()),
             PluginCall::CustomValueOp(value, op) => {
                 (PluginCall::CustomValueOp(value, op), Default::default())
@@ -745,7 +761,7 @@ impl PluginInterface {
                 PluginCallState {
                     sender: Some(tx).filter(|_| !dont_send_response),
                     dont_send_response,
-                    ctrlc,
+                    signals,
                     context_rx: Some(context_rx),
                     span: call.span(),
                     keep_plugin_custom_values,
@@ -798,20 +814,19 @@ impl PluginInterface {
                 ReceivedPluginCallMessage::Response(resp) => {
                     if state.entered_foreground {
                         // Make the plugin leave the foreground on return, even if it's a stream
-                        if let Some(context) = context.as_deref_mut() {
-                            if let Err(err) =
+                        if let Some(context) = context.as_deref_mut()
+                            && let Err(err) =
                                 set_foreground(self.state.process.as_ref(), context, false)
-                            {
-                                log::warn!("Failed to leave foreground state on exit: {err:?}");
-                            }
+                        {
+                            log::warn!("Failed to leave foreground state on exit: {err:?}");
                         }
                     }
                     if resp.has_stream() {
                         // If the response has a stream, we need to register the context
-                        if let Some(context) = context {
-                            if let Some(ref context_tx) = state.context_tx {
-                                let _ = context_tx.send(Context(context.boxed()));
-                            }
+                        if let Some(context) = context
+                            && let Some(ref context_tx) = state.context_tx
+                        {
+                            let _ = context_tx.send(Context(context.boxed()));
                         }
                     }
                     return Ok(resp);
@@ -913,6 +928,17 @@ impl PluginInterface {
         self.receive_plugin_call_response(result.receiver, context, result.state)
     }
 
+    /// Get the metadata from the plugin.
+    pub fn get_metadata(&self) -> Result<PluginMetadata, ShellError> {
+        match self.plugin_call(PluginCall::Metadata, None)? {
+            PluginCallResponse::Metadata(meta) => Ok(meta),
+            PluginCallResponse::Error(err) => Err(err.into()),
+            _ => Err(ShellError::PluginFailedToDecode {
+                msg: "Received unexpected response to plugin Metadata call".into(),
+            }),
+        }
+    }
+
     /// Get the command signatures from the plugin.
     pub fn get_signature(&self) -> Result<Vec<PluginSignature>, ShellError> {
         match self.plugin_call(PluginCall::Signature, None)? {
@@ -974,8 +1000,12 @@ impl PluginInterface {
         &self,
         value: Spanned<PluginCustomValueWithSource>,
         index: Spanned<usize>,
+        optional: bool,
     ) -> Result<Value, ShellError> {
-        self.custom_value_op_expecting_value(value, CustomValueOp::FollowPathInt(index))
+        self.custom_value_op_expecting_value(
+            value,
+            CustomValueOp::FollowPathInt { index, optional },
+        )
     }
 
     /// Follow a named cell path on a custom value - e.g. `value.column`.
@@ -983,8 +1013,17 @@ impl PluginInterface {
         &self,
         value: Spanned<PluginCustomValueWithSource>,
         column_name: Spanned<String>,
+        optional: bool,
+        casing: Casing,
     ) -> Result<Value, ShellError> {
-        self.custom_value_op_expecting_value(value, CustomValueOp::FollowPathString(column_name))
+        self.custom_value_op_expecting_value(
+            value,
+            CustomValueOp::FollowPathString {
+                column_name,
+                optional,
+                casing,
+            },
+        )
     }
 
     /// Invoke comparison logic for custom values.
@@ -1021,6 +1060,32 @@ impl PluginInterface {
         self.custom_value_op_expecting_value(left, CustomValueOp::Operation(operator, right))
     }
 
+    /// Invoke saving operation on a custom value.
+    pub fn custom_value_save(
+        &self,
+        value: Spanned<PluginCustomValueWithSource>,
+        path: Spanned<&Path>,
+        save_call_span: Span,
+    ) -> Result<(), ShellError> {
+        // Check that the value came from the right source
+        value.item.verify_source(value.span, &self.state.source)?;
+
+        let call = PluginCall::CustomValueOp(
+            value.map(|cv| cv.without_source()),
+            CustomValueOp::Save {
+                path: path.map(ToOwned::to_owned),
+                save_call_span,
+            },
+        );
+        match self.plugin_call(call, None)? {
+            PluginCallResponse::Ok => Ok(()),
+            PluginCallResponse::Error(err) => Err(err.into()),
+            _ => Err(ShellError::PluginFailedToDecode {
+                msg: "Received unexpected response to custom value save() call".into(),
+            }),
+        }
+    }
+
     /// Notify the plugin about a dropped custom value.
     pub fn custom_value_dropped(&self, value: PluginCustomValue) -> Result<(), ShellError> {
         // Make sure we don't block here. This can happen on the receiver thread, which would cause a deadlock. We should not try to receive the response - just let it be discarded.
@@ -1040,9 +1105,9 @@ impl Interface for PluginInterface {
     type DataContext = CurrentCallState;
 
     fn write(&self, input: PluginInput) -> Result<(), ShellError> {
-        log::trace!("to plugin: {:?}", input);
+        log::trace!("to plugin: {input:?}");
         self.state.writer.write(&input).map_err(|err| {
-            log::warn!("write() error: {}", err);
+            log::warn!("write() error: {err}");
             // If there's an error in the state, return that instead because it's likely more
             // descriptive
             self.state.error.get().cloned().unwrap_or(err)
@@ -1051,7 +1116,7 @@ impl Interface for PluginInterface {
 
     fn flush(&self) -> Result<(), ShellError> {
         self.state.writer.flush().map_err(|err| {
-            log::warn!("flush() error: {}", err);
+            log::warn!("flush() error: {err}");
             // If there's an error in the state, return that instead because it's likely more
             // descriptive
             self.state.error.get().cloned().unwrap_or(err)
@@ -1075,12 +1140,12 @@ impl Interface for PluginInterface {
         match data {
             PipelineData::Value(mut value, meta) => {
                 state.prepare_value(&mut value, &self.state.source)?;
-                Ok(PipelineData::Value(value, meta))
+                Ok(PipelineData::value(value, meta))
             }
             PipelineData::ListStream(stream, meta) => {
                 let source = self.state.source.clone();
                 let state = state.clone();
-                Ok(PipelineData::ListStream(
+                Ok(PipelineData::list_stream(
                     stream.map(move |mut value| {
                         match state.prepare_value(&mut value, &source) {
                             Ok(()) => value,
@@ -1103,10 +1168,10 @@ impl Drop for PluginInterface {
         //
         // Our copy is about to be dropped, so there would only be one left, the manager. The
         // manager will never send any plugin calls, so we should let the plugin know that.
-        if Arc::strong_count(&self.state) < 3 {
-            if let Err(err) = self.goodbye() {
-                log::warn!("Error during plugin Goodbye: {err}");
-            }
+        if Arc::strong_count(&self.state) < 3
+            && let Err(err) = self.goodbye()
+        {
+            log::warn!("Error during plugin Goodbye: {err}");
         }
     }
 }
@@ -1153,21 +1218,19 @@ impl CurrentCallState {
         )?;
 
         // Check whether we need to keep it
-        if let Some(keep_tx) = &self.keep_plugin_custom_values_tx {
-            if let Some(custom_value) = custom_value
+        if let Some(keep_tx) = &self.keep_plugin_custom_values_tx
+            && let Some(custom_value) = custom_value
                 .item
                 .as_any()
                 .downcast_ref::<PluginCustomValueWithSource>()
-            {
-                if custom_value.notify_on_drop() {
-                    log::trace!("Keeping custom value for drop later: {:?}", custom_value);
-                    keep_tx
-                        .send(custom_value.clone())
-                        .map_err(|_| ShellError::NushellFailed {
-                            msg: "Failed to custom value to keep channel".into(),
-                        })?;
-                }
-            }
+            && custom_value.notify_on_drop()
+        {
+            log::trace!("Keeping custom value for drop later: {custom_value:?}");
+            keep_tx
+                .send(custom_value.clone())
+                .map_err(|_| ShellError::NushellFailed {
+                    msg: "Failed to custom value to keep channel".into(),
+                })?;
         }
 
         // Strip the source from it so it can be serialized
@@ -1206,16 +1269,18 @@ impl CurrentCallState {
         source: &PluginSource,
     ) -> Result<(), ShellError> {
         match call {
+            PluginCall::Metadata => Ok(()),
             PluginCall::Signature => Ok(()),
             PluginCall::Run(CallInfo { call, .. }) => self.prepare_call_args(call, source),
             PluginCall::CustomValueOp(_, op) => {
                 // Handle anything within the op.
                 match op {
                     CustomValueOp::ToBaseValue => Ok(()),
-                    CustomValueOp::FollowPathInt(_) => Ok(()),
-                    CustomValueOp::FollowPathString(_) => Ok(()),
+                    CustomValueOp::FollowPathInt { .. } => Ok(()),
+                    CustomValueOp::FollowPathString { .. } => Ok(()),
                     CustomValueOp::PartialCmp(value) => self.prepare_value(value, source),
                     CustomValueOp::Operation(_, value) => self.prepare_value(value, source),
+                    CustomValueOp::Save { .. } => Ok(()),
                     CustomValueOp::Dropped => Ok(()),
                 }
             }
@@ -1234,10 +1299,7 @@ pub(crate) fn handle_engine_call(
 
     let context = context.ok_or_else(|| ShellError::GenericError {
         error: "A plugin execution context is required for this engine call".into(),
-        msg: format!(
-            "attempted to call {} outside of a command invocation",
-            call_name
-        ),
+        msg: format!("attempted to call {call_name} outside of a command invocation"),
         span: None,
         help: Some("this is probably a bug with the plugin".into()),
         inner: vec![],
@@ -1245,7 +1307,7 @@ pub(crate) fn handle_engine_call(
 
     match call {
         EngineCall::GetConfig => {
-            let config = Box::new(context.get_config()?);
+            let config = SharedCow::from(context.get_config()?);
             Ok(EngineCallResponse::Config(config))
         }
         EngineCall::GetPluginConfig => {
@@ -1254,7 +1316,9 @@ pub(crate) fn handle_engine_call(
         }
         EngineCall::GetEnvVar(name) => {
             let value = context.get_env_var(&name)?;
-            Ok(value.map_or_else(EngineCallResponse::empty, EngineCallResponse::value))
+            Ok(value
+                .cloned()
+                .map_or_else(EngineCallResponse::empty, EngineCallResponse::value))
         }
         EngineCall::GetEnvVars => context.get_env_vars().map(EngineCallResponse::ValueMap),
         EngineCall::GetCurrentDir => {
@@ -1299,6 +1363,22 @@ pub(crate) fn handle_engine_call(
             redirect_stderr,
         } => context
             .eval_closure(closure, positional, input, redirect_stdout, redirect_stderr)
+            .map(EngineCallResponse::PipelineData),
+        EngineCall::FindDecl(name) => context.find_decl(&name).map(|decl_id| {
+            if let Some(decl_id) = decl_id {
+                EngineCallResponse::Identifier(decl_id)
+            } else {
+                EngineCallResponse::empty()
+            }
+        }),
+        EngineCall::CallDecl {
+            decl_id,
+            call,
+            input,
+            redirect_stdout,
+            redirect_stderr,
+        } => context
+            .call_decl(decl_id, call, input, redirect_stdout, redirect_stderr)
             .map(EngineCallResponse::PipelineData),
     }
 }

@@ -1,10 +1,6 @@
-use nu_protocol::record;
-use nu_protocol::Value;
-use nu_protocol::{
-    ast::Call,
-    engine::{Command, EngineState, Stack},
-    Category, Example, PipelineData, ShellError, Signature, Type,
-};
+use nu_engine::command_prelude::*;
+use nu_protocol::{Value, record};
+use uucore::{localized_help_template, translate};
 
 #[derive(Clone)]
 pub struct UName;
@@ -20,7 +16,7 @@ impl Command for UName {
             .category(Category::System)
     }
 
-    fn usage(&self) -> &str {
+    fn description(&self) -> &str {
         "Print certain system information using uutils/coreutils uname."
     }
 
@@ -36,6 +32,9 @@ impl Command for UName {
         call: &Call,
         _input: PipelineData,
     ) -> Result<PipelineData, ShellError> {
+        // setup the uutils error translation
+        let _ = localized_help_template("uname");
+
         let span = call.head;
         // Simulate `uname -all` is called every time
         let opts = uu_uname::Options {
@@ -50,8 +49,8 @@ impl Command for UName {
             os: false,
         };
         let output = uu_uname::UNameOutput::new(&opts).map_err(|e| ShellError::GenericError {
-            error: format!("{}", e),
-            msg: format!("{}", e),
+            error: format!("{e}"),
+            msg: translate!(&e.to_string()),
             span: None,
             help: None,
             inner: Vec::new(),
@@ -74,7 +73,7 @@ impl Command for UName {
                     .to_string())
             })
             .collect::<Result<Vec<String>, ShellError>>()?;
-        Ok(PipelineData::Value(
+        Ok(PipelineData::value(
             Value::record(
                 record! {
                     "kernel-name" => Value::string(outputs[0].clone(), span),
@@ -90,7 +89,7 @@ impl Command for UName {
         ))
     }
 
-    fn examples(&self) -> Vec<Example> {
+    fn examples(&self) -> Vec<Example<'_>> {
         vec![Example {
             description: "Print all information",
             example: "uname",
