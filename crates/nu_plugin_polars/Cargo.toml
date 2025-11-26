@@ -25,7 +25,7 @@ nu-path = { path = "../nu-path", version = "0.93.1" }
 chrono = { workspace = true, features = ["std", "unstable-locales"], default-features = false }
 chrono-tz = "0.9"
 fancy-regex = { workspace = true }
-indexmap = { version = "2.2" }
+indexmap = { version = "2.12" }
 num = {version = "0.4"}
 serde = { version = "1.0", features = ["derive"] }
 sqlparser = { version = "0.45"}
